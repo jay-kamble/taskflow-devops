@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskFlow - Incident Tracker</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f6f8;color:#222}
+  header{background:#1f3a5f;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}
+  main{padding:16px;max-width:1100px;margin:auto}
+  .card{background:#fff;border-radius:8px;padding:14px;margin-bottom:14px;box-shadow:0 1px 3px #0002}
+  .stats{display:flex;gap:10px;flex-wrap:wrap}
+  .stat{flex:1;min-width:120px;text-align:center}
+  .stat b{font-size:28px;display:block}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
+  input,select,textarea,button{padding:7px;margin:3px;font-size:14px}
+  button{background:#1f3a5f;color:#fff;border:0;border-radius:4px;cursor:pointer}
+  button.danger{background:#a33}
+  .tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+  .tabs button{background:#dde4ea;color:#222}
+  .tabs button.active{background:#1f3a5f;color:#fff}
+  .hidden{display:none}
+  .wrap{overflow-x:auto}
+  .msg{margin-left:6px}
+  .ok{color:green}.bad{color:#a33}
+  .sev{font-weight:bold;padding:2px 8px;border-radius:10px;color:#fff;font-size:12px}
+  .P1{background:#c62828}.P2{background:#ef6c00}.P3{background:#f9a825;color:#222}.P4{background:#607d8b}
+  tr.resolved td{color:#888}
+</style>
+</head>
+<body>
+<header><b>TaskFlow &middot; Incident Tracker</b><span id="who"></span></header>
+<main>
+
+  <!-- Login / register -->
+  <div id="loginBox" class="card">
+    <h3>Login</h3>
+    <input id="lu" placeholder="username" value="admin">
+    <input id="lp" type="password" placeholder="password" value="admin123">
+    <button id="btnLogin">Login</button>
+    <span id="loginMsg" class="msg bad"></span>
+    <hr>
+    <h3>Register</h3>
+    <input id="ru" placeholder="new username">
+    <input id="rp" type="password" placeholder="new password">
+    <button id="btnRegister">Create account</button>
+    <span id="regMsg" class="msg"></span>
+  </div>
+
+  <!-- Main app -->
+  <div id="appBox" class="hidden">
+    <div class="tabs">
+      <button id="tabDash" class="active" data-tab="dash">Dashboard</button>
+      <button id="tabInc" data-tab="inc">Incidents</button>
+      <button id="tabAdmin" data-tab="admin">Admin</button>
+      <button id="btnLogout" class="danger" style="margin-left:auto">Logout</button>
+    </div>
+
+    <div id="dash">
+      <div class="card stats">
+        <div class="stat"><b id="sTotal">0</b>Total</div>
+        <div class="stat"><b id="sOpen" class="bad">0</b>Open</div>
+        <div class="stat"><b id="sProg">0</b>In progress</div>
+        <div class="stat"><b id="sRes" class="ok">0</b>Resolved</div>
+        <div class="stat"><b id="sP1" class="bad">0</b>Open P1</div>
+      </div>
+    </div>
+
+    <div id="inc" class="hidden">
+      <div class="card">
+        <h3>Log a new incident</h3>
+        <input id="iTitle" placeholder="Title (e.g. Database server down)" size="35">
+        <input id="iService" placeholder="Service (e.g. database)">
+        <select id="iSev">
+          <option value="P1">P1 - Critical</option>
+          <option value="P2">P2 - High</option>
+          <option value="P3" selected>P3 - Medium</option>
+          <option value="P4">P4 - Low</option>
+        </select>
+        <input id="iAssignee" placeholder="Assignee">
+        <br>
+        <textarea id="iDesc" placeholder="Description" rows="2" cols="70"></textarea>
+        <br>
+        <button id="btnAdd">Log incident</button>
+        <span id="addMsg" class="msg bad"></span>
+      </div>
+
+      <div class="card wrap">
+        <h3>Incidents</h3>
+        Filter:
+        <select id="fStatus">
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="in_progress">In progress</option>
+          <option value="resolved">Resolved</option>
+        </select>
+        <select id="fSev">
+          <option value="">All severities</option>
+          <option>P1</option><option>P2</option><option>P3</option><option>P4</option>
+        </select>
+        <table id="incTable"></table>
+      </div>
+    </div>
+
+    <div id="admin" class="hidden">
+      <div class="card wrap"><h3>Users</h3><table id="userTable"></table></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// Escape text before putting it in the page (stops HTML injection).
+const esc = s => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+// Small helper to call the REST API.
+async function api(path, method = "GET", body) {
+  const r = await fetch("/api/" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* empty body */ }
+  if (!r.ok && !data.error) data.error = "request failed (" + r.status + ")";
+  return data;
+}
+
+let me = null;
+
+// ---------- Login / register ----------
+async function doLogin() {
+  const r = await api("login", "POST", { username: $("lu").value, password: $("lp").value });
+  if (r.error) { $("loginMsg").textContent = r.error; return; }
+  startApp(r);
+}
+
+function startApp(user) {
+  me = user;
+  $("loginBox").classList.add("hidden");
+  $("appBox").classList.remove("hidden");
+  $("who").textContent = user.user + " (" + user.role + ")";
+  $("tabAdmin").classList.toggle("hidden", user.role !== "admin");
+  refresh();
+}
+
+async function doRegister() {
+  const r = await api("register", "POST", { username: $("ru").value, password: $("rp").value });
+  $("regMsg").className = "msg " + (r.error ? "bad" : "ok");
+  $("regMsg").textContent = r.error || "Account created - log in above.";
+}
+
+async function logout() {
+  await api("logout", "POST");
+  location.reload();
+}
+
+// ---------- Tabs ----------
+function showTab(name) {
+  ["dash", "inc", "admin"].forEach(t => $(t).classList.toggle("hidden", t !== name));
+  document.querySelectorAll(".tabs button[data-tab]").forEach(b =>
+    b.classList.toggle("active", b.dataset.tab === name));
+  if (name === "admin") loadUsers();
+}
+
+// ---------- Dashboard ----------
+async function loadStats() {
+  const s = await api("stats");
+  if (s.error) return;
+  $("sTotal").textContent = s.total;
+  $("sOpen").textContent = s.open;
+  $("sProg").textContent = s.in_progress;
+  $("sRes").textContent = s.resolved;
+  $("sP1").textContent = s.open_p1;
+}
+
+// ---------- Incidents ----------
+async function loadIncidents() {
+  const params = new URLSearchParams();
+  if ($("fStatus").value) params.set("status", $("fStatus").value);
+  if ($("fSev").value) params.set("severity", $("fSev").value);
+  const qs = params.toString();
+  const list = await api("incidents" + (qs ? "?" + qs : ""));
+  if (list.error) { $("incTable").innerHTML = "<tr><td>" + esc(list.error) + "</td></tr>"; return; }
+
+  const isAdmin = me && me.role === "admin";
+  let html = "<tr><th>ID</th><th>Severity</th><th>Title</th><th>Service</th>" +
+             "<th>Assignee</th><th>Reported</th><th>Status</th><th></th></tr>";
+  for (const x of list) {
+    const opt = (v, label) => '<option value="' + v + '"' + (x.status === v ? " selected" : "") + ">" + label + "</option>";
+    html += '<tr class="' + esc(x.status) + '">' +
+      "<td>#" + x.id + "</td>" +
+      '<td><span class="sev ' + esc(x.severity) + '">' + esc(x.severity) + "</span></td>" +
+      "<td>" + esc(x.title) + (x.description ? "<br><small>" + esc(x.description) + "</small>" : "") + "</td>" +
+      "<td>" + esc(x.service) + "</td>" +
+      "<td>" + esc(x.assignee) + "</td>" +
+      "<td>" + esc(x.reported_by) + "<br><small>" + esc(x.created_at) + "</small></td>" +
+      '<td><select data-id="' + x.id + '" class="statusSel">' +
+        opt("open", "Open") + opt("in_progress", "In progress") + opt("resolved", "Resolved") +
+      "</select>" + (x.resolved_at ? "<br><small>resolved " + esc(x.resolved_at) + "</small>" : "") + "</td>" +
+      "<td>" + (isAdmin ? '<button class="danger delBtn" data-id="' + x.id + '">Delete</button>' : "") + "</td>" +
+      "</tr>";
+  }
+  if (!list.length) html += '<tr><td colspan="8">No incidents found.</td></tr>';
+  $("incTable").innerHTML = html;
+}
+
+async function addIncident() {
+  const r = await api("incidents", "POST", {
+    title: $("iTitle").value,
+    service: $("iService").value,
+    severity: $("iSev").value,
+    assignee: $("iAssignee").value,
+    description: $("iDesc").value
+  });
+  if (r.error) { $("addMsg").textContent = r.error; return; }
+  $("addMsg").textContent = "";
+  ["iTitle", "iService", "iAssignee", "iDesc"].forEach(id => $(id).value = "");
+  $("iSev").value = "P3";
+  refresh();
+}
+
+async function setStatus(id, status) {
+  const r = await api("incidents/" + id, "PUT", { status });
+  if (r.error) alert(r.error);
+  refresh();
+}
+
+async function delIncident(id) {
+  if (!confirm("Delete incident #" + id + "?")) return;
+  const r = await api("incidents/" + id, "DELETE");
+  if (r.error) alert(r.error);
+  refresh();
+}
+
+// ---------- Admin ----------
+async function loadUsers() {
+  const u = await api("users");
+  if (u.error) { $("userTable").innerHTML = "<tr><td>" + esc(u.error) + "</td></tr>"; return; }
+  $("userTable").innerHTML = "<tr><th>ID</th><th>Username</th><th>Role</th></tr>" +
+    u.map(x => "<tr><td>" + x.id + "</td><td>" + esc(x.username) + "</td><td>" + esc(x.role) + "</td></tr>").join("");
+}
+
+function refresh() { loadStats(); loadIncidents(); }
+
+// ---------- Wire up buttons ----------
+$("btnLogin").addEventListener("click", doLogin);
+$("btnRegister").addEventListener("click", doRegister);
+$("btnLogout").addEventListener("click", logout);
+$("btnAdd").addEventListener("click", addIncident);
+$("fStatus").addEventListener("change", loadIncidents);
+$("fSev").addEventListener("change", loadIncidents);
+document.querySelectorAll(".tabs button[data-tab]").forEach(b =>
+  b.addEventListener("click", () => showTab(b.dataset.tab)));
+$("incTable").addEventListener("change", e => {
+  if (e.target.classList.contains("statusSel")) setStatus(e.target.dataset.id, e.target.value);
+});
+$("incTable").addEventListener("click", e => {
+  if (e.target.classList.contains("delBtn")) delIncident(e.target.dataset.id);
+});
+
+// If already logged in (page refresh), skip the login screen.
+api("me").then(r => { if (!r.error) startApp(r); });
+</script>
+</body>
+</html>

@@ -10,3 +10,4 @@ terraform/*.tfstate*
 terraform/terraform.tfvars
 ansible/inventory.ini
 k8s/secret.yaml
+cookies.txt
