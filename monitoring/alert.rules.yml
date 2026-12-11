@@ -1,0 +1,11 @@
+groups:
+  - name: taskflow-alerts
+    rules:
+      - alert: TaskFlowDown
+        expr: up{job="taskflow"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "TaskFlow application is down"
+          description: "Prometheus cannot reach TaskFlow for at least 15 seconds."
